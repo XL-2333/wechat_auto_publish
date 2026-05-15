@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.models import ArticleStatus
+from app.models import ArticleStatus, TopicStatus
 
 
 ContentFormat = Literal["html", "markdown"]
@@ -207,3 +207,61 @@ class AgentRunResponse(BaseModel):
     prompt_path: str
     output_path: str
     raw_output_path: str
+
+
+class TopicBase(BaseModel):
+    title: str = Field(..., min_length=1, max_length=256)
+    angle: str | None = Field(default=None, max_length=4000)
+    style: str | None = Field(default=None, max_length=64)
+    keywords: str | None = Field(default=None, max_length=512)
+    notes: str | None = Field(default=None, max_length=4000)
+    scheduled_date: date | None = None
+    source: str | None = Field(default=None, max_length=64)
+
+    @field_validator("title", "angle", "style", "keywords", "notes", "source")
+    @classmethod
+    def strip_optional_strings(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
+
+
+class TopicCreate(TopicBase):
+    pass
+
+
+class TopicUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=256)
+    angle: str | None = Field(default=None, max_length=4000)
+    style: str | None = Field(default=None, max_length=64)
+    keywords: str | None = Field(default=None, max_length=512)
+    notes: str | None = Field(default=None, max_length=4000)
+    scheduled_date: date | None = None
+    source: str | None = Field(default=None, max_length=64)
+    status: TopicStatus | None = None
+
+    @field_validator("title", "angle", "style", "keywords", "notes", "source")
+    @classmethod
+    def strip_optional_strings(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
+
+
+class TopicRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+    angle: str | None
+    style: str | None
+    keywords: str | None
+    notes: str | None
+    status: TopicStatus
+    scheduled_date: date | None
+    article_id: int | None
+    source: str | None
+    created_at: datetime
+    updated_at: datetime
