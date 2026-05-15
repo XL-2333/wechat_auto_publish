@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS articles (
     media_id VARCHAR(255),
     publish_id VARCHAR(255) UNIQUE,
     article_id VARCHAR(255) UNIQUE,
+    locked_at DATETIME,
     fail_reason TEXT,
     error_code INTEGER,
     error_message TEXT,

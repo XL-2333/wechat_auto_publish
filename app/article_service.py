@@ -123,13 +123,24 @@ def get_or_create_publish_config(db: Session) -> PublishConfig:
 def update_publish_config(db: Session, payload: PublishConfigUpdate) -> PublishConfig:
     config = get_or_create_publish_config(db)
     update_data = payload.model_dump(exclude_unset=True)
+    previous_app_id = config.app_id
+    credentials_changed = False
     for key, value in update_data.items():
         if key == "app_secret" and value == "":
             value = None
+        if key in {"app_id", "app_secret"} and getattr(config, key) != value:
+            credentials_changed = True
         setattr(config, key, value)
     config.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(config)
+    if credentials_changed:
+        from app.wechat_client import wechat_client
+
+        if previous_app_id:
+            wechat_client.invalidate_token(previous_app_id)
+        if config.app_id and config.app_id != previous_app_id:
+            wechat_client.invalidate_token(config.app_id)
     return config
 
 

@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     scheduler_enabled: bool = True
     status_poll_interval_minutes: int = 10
     auto_publish_tick_seconds: int = 60
+    locked_timeout_minutes: int = 30
     default_publish_time: str = "09:00"
     default_daily_publish_limit: int = 1
     codex_cli_path: str = "codex"

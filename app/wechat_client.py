@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import mimetypes
 import threading
 import time
@@ -31,7 +32,7 @@ class WechatClient:
         self._lock = threading.Lock()
 
     def get_access_token(self, app_id: str, app_secret: str, force_refresh: bool = False) -> str:
-        cache_key = app_id
+        cache_key = self._build_cache_key(app_id, app_secret)
         now = time.time()
         with self._lock:
             cached = self._token_cache.get(cache_key)
@@ -54,8 +55,30 @@ class WechatClient:
 
         expires_at = now + max(expires_in - self._token_expire_early_seconds, 1)
         with self._lock:
+            self._invalidate_other_secret_caches_locked(app_id, cache_key)
             self._token_cache[cache_key] = (token, expires_at)
         return token
+
+    @staticmethod
+    def _build_cache_key(app_id: str, app_secret: str) -> str:
+        secret_digest = hashlib.sha256(app_secret.encode("utf-8")).hexdigest()[:16]
+        return f"{app_id}:{secret_digest}"
+
+    def _invalidate_other_secret_caches_locked(self, app_id: str, keep_key: str) -> None:
+        prefix = f"{app_id}:"
+        stale = [k for k in self._token_cache if k.startswith(prefix) and k != keep_key]
+        for k in stale:
+            del self._token_cache[k]
+
+    def invalidate_token(self, app_id: str, app_secret: str | None = None) -> None:
+        with self._lock:
+            if app_secret is None:
+                prefix = f"{app_id}:"
+                for k in [k for k in self._token_cache if k.startswith(prefix)]:
+                    del self._token_cache[k]
+            else:
+                key = self._build_cache_key(app_id, app_secret)
+                self._token_cache.pop(key, None)
 
     def upload_cover_image(self, app_id: str, app_secret: str, cover_path: str) -> dict[str, Any]:
         token = self.get_access_token(app_id, app_secret)

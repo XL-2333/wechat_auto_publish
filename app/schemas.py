@@ -85,6 +85,7 @@ class ArticleRead(BaseModel):
     media_id: str | None
     publish_id: str | None
     article_id: str | None
+    locked_at: datetime | None
     fail_reason: str | None
     error_code: int | None
     error_message: str | None

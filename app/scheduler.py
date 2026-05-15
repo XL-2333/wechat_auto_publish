@@ -6,17 +6,24 @@ from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.background import BackgroundScheduler
+from fastapi import HTTPException
 
 from app.article_service import get_or_create_publish_config
 from app.config import settings
 from app.database import SessionLocal
-from app.publish_service import run_once, sync_all_pending
+from app.publish_service import (
+    has_auto_run_today,
+    record_auto_run,
+    run_once,
+    sync_all_pending,
+    unlock_stuck_articles,
+)
+from app.schemas import RunOnceResponse
 
 
 logger = logging.getLogger(__name__)
 
 _scheduler: BackgroundScheduler | None = None
-_last_auto_run_date: str | None = None
 _daily_delay_minutes: dict[str, int] = {}
 
 
@@ -27,6 +34,8 @@ def start_scheduler() -> BackgroundScheduler | None:
         return None
     if _scheduler and _scheduler.running:
         return _scheduler
+
+    _recover_stuck_articles()
 
     scheduler = BackgroundScheduler(timezone=settings.timezone)
     scheduler.add_job(
@@ -62,36 +71,53 @@ def shutdown_scheduler() -> None:
 
 
 def auto_publish_tick() -> None:
-    global _last_auto_run_date
     tz = ZoneInfo(settings.timezone)
     now = datetime.now(tz)
     today_key = now.date().isoformat()
-    if _last_auto_run_date == today_key:
-        return
 
     with SessionLocal() as db:
+        if has_auto_run_today(db):
+            return
+
         config = get_or_create_publish_config(db)
         if not config.auto_publish_enabled:
             return
 
         try:
             hour, minute = _parse_publish_time(config.publish_time)
-            scheduled_at = datetime.combine(now.date(), time(hour=hour, minute=minute), tzinfo=tz)
-            scheduled_at += timedelta(minutes=_delay_for_day(today_key, config.random_delay_minutes))
-            if now < scheduled_at:
-                return
+        except (ValueError, AttributeError):
+            logger.exception("invalid publish_time in config, skip tick")
+            return
+
+        scheduled_at = datetime.combine(now.date(), time(hour=hour, minute=minute), tzinfo=tz)
+        scheduled_at += timedelta(minutes=_delay_for_day(today_key, config.random_delay_minutes))
+        if now < scheduled_at:
+            return
+
+        try:
             result = run_once(db, respect_auto_enabled=True)
-            _last_auto_run_date = today_key
-            logger.info(
-                "auto publish finished: selected=%s submitted=%s failed=%s skipped=%s",
-                result.selected,
-                result.submitted,
-                result.failed,
-                result.skipped,
+        except HTTPException as exc:
+            logger.warning(
+                "auto publish skipped due to config error: %s (will retry next tick)",
+                getattr(exc, "detail", exc),
             )
+            return
         except Exception:
-            _last_auto_run_date = today_key
-            logger.exception("auto publish tick failed")
+            logger.exception("auto publish tick failed, will mark today as run to avoid retry storms")
+            record_auto_run(
+                db,
+                RunOnceResponse(skipped=True, reason="auto_publish_tick crashed"),
+            )
+            return
+
+        record_auto_run(db, result)
+        logger.info(
+            "auto publish finished: selected=%s submitted=%s failed=%s skipped=%s",
+            result.selected,
+            result.submitted,
+            result.failed,
+            result.skipped,
+        )
 
 
 def sync_status_tick() -> None:
@@ -112,6 +138,20 @@ def sync_status_tick() -> None:
 def _parse_publish_time(value: str) -> tuple[int, int]:
     hour, minute = value.split(":")
     return int(hour), int(minute)
+
+
+def _recover_stuck_articles() -> None:
+    try:
+        with SessionLocal() as db:
+            unlocked = unlock_stuck_articles(db, settings.locked_timeout_minutes)
+            if unlocked:
+                logger.warning(
+                    "recovered %s stuck LOCKED articles back to READY (timeout=%s min)",
+                    unlocked,
+                    settings.locked_timeout_minutes,
+                )
+    except Exception:
+        logger.exception("failed to recover stuck articles")
 
 
 def _delay_for_day(day_key: str, max_delay_minutes: int) -> int:

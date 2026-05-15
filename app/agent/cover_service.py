@@ -60,15 +60,29 @@ def _load_font(size: int):
     from PIL import ImageFont
 
     candidates = [
+        # Linux
         "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        # Windows
+        "C:/Windows/Fonts/msyh.ttc",
+        "C:/Windows/Fonts/msyhbd.ttc",
+        "C:/Windows/Fonts/simhei.ttf",
+        "C:/Windows/Fonts/simsun.ttc",
+        "C:/Windows/Fonts/Deng.ttf",
+        # macOS
+        "/System/Library/Fonts/PingFang.ttc",
+        "/System/Library/Fonts/STHeiti Medium.ttc",
+        "/Library/Fonts/Songti.ttc",
     ]
     for candidate in candidates:
         path = Path(candidate)
         if path.exists():
-            return ImageFont.truetype(str(path), size=size)
+            try:
+                return ImageFont.truetype(str(path), size=size)
+            except OSError:
+                continue
     return ImageFont.load_default()
 
 

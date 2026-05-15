@@ -46,6 +46,7 @@ def create_wechat_draft(db: Session, article_id: int) -> tuple[Article, dict | N
 
     config = _get_valid_config(db)
     article.status = ArticleStatus.LOCKED.value
+    article.locked_at = _now_utc()
     article.updated_at = _now_utc()
     db.commit()
     db.refresh(article)
@@ -71,6 +72,7 @@ def publish_article(db: Session, article_id: int) -> tuple[Article, dict | None]
 
     config = _get_valid_config(db)
     article.status = ArticleStatus.LOCKED.value
+    article.locked_at = _now_utc()
     article.updated_at = _now_utc()
     db.commit()
     db.refresh(article)
@@ -154,6 +156,7 @@ def run_once(db: Session, *, respect_auto_enabled: bool = False) -> RunOnceRespo
     response = RunOnceResponse(selected=len(candidates))
     for article in candidates:
         article.status = ArticleStatus.LOCKED.value
+        article.locked_at = _now_utc()
         article.updated_at = _now_utc()
         db.commit()
         db.refresh(article)
@@ -181,6 +184,38 @@ def count_submit_success_today(db: Session) -> int:
         )
         or 0
     )
+
+
+def has_auto_run_today(db: Session) -> bool:
+    start_utc, end_utc = _local_day_bounds()
+    return bool(
+        db.scalar(
+            select(func.count(PublishLog.id))
+            .where(PublishLog.action == PublishAction.AUTO_RUN.value)
+            .where(and_(PublishLog.created_at >= start_utc, PublishLog.created_at < end_utc))
+        )
+        or 0
+    )
+
+
+def record_auto_run(db: Session, result: RunOnceResponse) -> None:
+    summary = {
+        "selected": result.selected,
+        "submitted": result.submitted,
+        "failed": result.failed,
+        "skipped": result.skipped,
+        "reason": result.reason,
+    }
+    db.add(
+        PublishLog(
+            article_id=None,
+            action=PublishAction.AUTO_RUN.value,
+            request_summary=safe_json_summary({"trigger": "auto_publish_tick"}),
+            response_summary=safe_json_summary(summary),
+            success=result.failed == 0 and not result.skipped,
+        )
+    )
+    db.commit()
 
 
 def _submit_locked_article(db: Session, config: PublishConfig, article: Article) -> None:
@@ -231,6 +266,7 @@ def _add_draft(db: Session, config: PublishConfig, article: Article) -> dict:
         raise
     article.media_id = response["media_id"]
     article.status = ArticleStatus.WECHAT_DRAFT_CREATED.value
+    article.locked_at = None
     article.updated_at = _now_utc()
     db.commit()
     db.refresh(article)
@@ -253,6 +289,7 @@ def _submit_publish(db: Session, config: PublishConfig, article: Article) -> dic
         raise
     article.publish_id = response["publish_id"]
     article.status = ArticleStatus.PUBLISH_SUBMITTED.value
+    article.locked_at = None
     article.fail_reason = None
     article.error_code = None
     article.error_message = None
@@ -341,12 +378,35 @@ def _record_log(
 
 def _mark_failed(db: Session, article: Article, exc: WechatAPIError) -> None:
     article.status = ArticleStatus.FAILED.value
+    article.locked_at = None
     article.fail_reason = exc.error_message
     article.error_code = exc.error_code
     article.error_message = exc.error_message
     article.updated_at = _now_utc()
     db.commit()
     db.refresh(article)
+
+
+def unlock_stuck_articles(db: Session, timeout_minutes: int) -> int:
+    if timeout_minutes <= 0:
+        return 0
+    threshold = _now_utc() - timedelta(minutes=timeout_minutes)
+    candidates = list(
+        db.scalars(
+            select(Article)
+            .where(Article.status == ArticleStatus.LOCKED.value)
+            .where(Article.publish_id.is_(None))
+            .where(or_(Article.locked_at.is_(None), Article.locked_at < threshold))
+        )
+    )
+    if not candidates:
+        return 0
+    for article in candidates:
+        article.status = ArticleStatus.READY.value
+        article.locked_at = None
+        article.updated_at = _now_utc()
+    db.commit()
+    return len(candidates)
 
 
 def _get_valid_config(db: Session) -> PublishConfig:

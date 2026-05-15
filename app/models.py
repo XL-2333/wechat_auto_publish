@@ -58,6 +58,7 @@ class Article(Base):
     media_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
     publish_id: Mapped[str | None] = mapped_column(String(255), nullable=True, unique=True, index=True)
     article_id: Mapped[str | None] = mapped_column(String(255), nullable=True, unique=True, index=True)
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     fail_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     error_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
