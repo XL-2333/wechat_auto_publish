@@ -1,0 +1,67 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "author": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "digest": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "content": {
+      "type": "string",
+      "minLength": 1
+    },
+    "content_format": {
+      "type": "string",
+      "enum": ["html"]
+    },
+    "cover_title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 36
+    },
+    "cover_subtitle": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "cover_prompt": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "source_summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000
+    },
+    "risk_notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "title",
+    "author",
+    "digest",
+    "content",
+    "content_format",
+    "cover_title",
+    "cover_subtitle",
+    "cover_prompt",
+    "source_summary",
+    "risk_notes"
+  ]
+}

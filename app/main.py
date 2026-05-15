@@ -1,0 +1,33 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from app.config import settings
+from app.database import init_db
+from app.routers import agent, articles, config, publish
+from app.scheduler import shutdown_scheduler, start_scheduler
+from app.utils.logger import configure_logging
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    configure_logging()
+    init_db()
+    start_scheduler()
+    yield
+    shutdown_scheduler()
+
+
+app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
+
+app.include_router(articles.router)
+app.include_router(config.router)
+app.include_router(publish.router)
+app.include_router(agent.router)
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
