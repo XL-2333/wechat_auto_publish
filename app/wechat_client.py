@@ -1,17 +1,25 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import mimetypes
+import random
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
 from app.config import settings
 from app.models import Article
 from app.utils.markdown import render_content
+
+
+logger = logging.getLogger(__name__)
+
+
+RETRY_STATUS_CODES = {500, 502, 503, 504}
 
 
 class WechatAPIError(Exception):
@@ -28,8 +36,38 @@ class WechatClient:
         self._timeout = settings.http_timeout_seconds
         self._trust_env = settings.http_trust_env
         self._token_expire_early_seconds = settings.token_expire_early_seconds
+        self._retry_max_attempts = max(1, settings.http_retry_max_attempts)
+        self._retry_backoff_seconds = max(0.0, settings.http_retry_backoff_seconds)
         self._token_cache: dict[str, tuple[str, float]] = {}
         self._lock = threading.Lock()
+        self._client: httpx.Client | None = None
+        self._client_lock = threading.Lock()
+
+    def _get_client(self) -> httpx.Client:
+        if self._client is None:
+            with self._client_lock:
+                if self._client is None:
+                    self._client = httpx.Client(
+                        base_url=self._base_url,
+                        timeout=self._timeout,
+                        trust_env=self._trust_env,
+                        limits=httpx.Limits(
+                            max_keepalive_connections=10,
+                            max_connections=20,
+                            keepalive_expiry=60.0,
+                        ),
+                    )
+        return self._client
+
+    def close(self) -> None:
+        with self._client_lock:
+            if self._client is not None:
+                try:
+                    self._client.close()
+                except Exception:
+                    logger.exception("error while closing httpx client")
+                finally:
+                    self._client = None
 
     def get_access_token(self, app_id: str, app_secret: str, force_refresh: bool = False) -> str:
         cache_key = self._build_cache_key(app_id, app_secret)
@@ -45,7 +83,13 @@ class WechatClient:
             "secret": app_secret,
             "force_refresh": force_refresh,
         }
-        data = self._post_json("/cgi-bin/stable_token", json=payload, params=None, require_success=False)
+        data = self._post_json(
+            "/cgi-bin/stable_token",
+            json=payload,
+            params=None,
+            require_success=False,
+            retryable=True,
+        )
         self._raise_for_wechat_error(data)
 
         token = data.get("access_token")
@@ -152,6 +196,7 @@ class WechatClient:
             "/cgi-bin/freepublish/get",
             params={"access_token": token},
             json={"publish_id": publish_id},
+            retryable=True,
         )
         self._raise_for_wechat_error(data)
         return data
@@ -163,17 +208,12 @@ class WechatClient:
         json: dict[str, Any],
         params: dict[str, Any] | None,
         require_success: bool = True,
+        retryable: bool = False,
     ) -> dict[str, Any]:
-        try:
-            with httpx.Client(base_url=self._base_url, timeout=self._timeout, trust_env=self._trust_env) as client:
-                response = client.post(path, params=params, json=json)
-                response.raise_for_status()
-                data = response.json()
-        except httpx.HTTPError as exc:
-            raise WechatAPIError(None, "HTTP request to WeChat failed") from exc
-        except ValueError as exc:
-            raise WechatAPIError(None, "WeChat response is not JSON") from exc
+        def call() -> httpx.Response:
+            return self._get_client().post(path, params=params, json=json)
 
+        data = self._send(call, path=path, retryable=retryable)
         if require_success:
             self._raise_for_wechat_error(data)
         return data
@@ -185,16 +225,64 @@ class WechatClient:
         params: dict[str, Any],
         files: dict[str, Any],
     ) -> dict[str, Any]:
-        try:
-            with httpx.Client(base_url=self._base_url, timeout=self._timeout, trust_env=self._trust_env) as client:
-                response = client.post(path, params=params, files=files)
+        def call() -> httpx.Response:
+            return self._get_client().post(path, params=params, files=files)
+
+        return self._send(call, path=path, retryable=False)
+
+    def _send(
+        self,
+        call: Callable[[], httpx.Response],
+        *,
+        path: str,
+        retryable: bool,
+    ) -> dict[str, Any]:
+        attempts = self._retry_max_attempts if retryable else 1
+        last_exc: Exception | None = None
+        for attempt in range(1, attempts + 1):
+            try:
+                response = call()
+                status_code = response.status_code
+                if retryable and status_code in RETRY_STATUS_CODES and attempt < attempts:
+                    last_exc = WechatAPIError(
+                        None,
+                        f"HTTP {status_code} from WeChat",
+                        {"status_code": status_code, "path": path},
+                    )
+                    self._sleep_backoff(attempt)
+                    continue
                 response.raise_for_status()
-                data = response.json()
-        except httpx.HTTPError as exc:
-            raise WechatAPIError(None, "HTTP request to WeChat failed") from exc
-        except ValueError as exc:
-            raise WechatAPIError(None, "WeChat response is not JSON") from exc
-        return data
+                return response.json()
+            except httpx.HTTPStatusError as exc:
+                status_code = exc.response.status_code
+                last_exc = WechatAPIError(
+                    None,
+                    f"HTTP {status_code} from WeChat ({path})",
+                    {"status_code": status_code, "path": path},
+                )
+                break
+            except httpx.HTTPError as exc:
+                last_exc = WechatAPIError(None, f"HTTP request to WeChat failed ({path}): {exc}")
+                if retryable and attempt < attempts:
+                    self._sleep_backoff(attempt)
+                    continue
+                break
+            except ValueError as exc:
+                last_exc = WechatAPIError(None, f"WeChat response is not JSON ({path}): {exc}")
+                break
+
+        assert last_exc is not None
+        if isinstance(last_exc, WechatAPIError):
+            raise last_exc
+        raise WechatAPIError(None, str(last_exc)) from last_exc
+
+    def _sleep_backoff(self, attempt: int) -> None:
+        delay = self._retry_backoff_seconds * (2 ** (attempt - 1))
+        jitter = random.uniform(0, delay * 0.2) if delay > 0 else 0
+        total = delay + jitter
+        if total > 0:
+            logger.info("retrying wechat request after %.2fs (attempt=%s)", total, attempt)
+            time.sleep(total)
 
     @staticmethod
     def _raise_for_wechat_error(data: dict[str, Any]) -> None:

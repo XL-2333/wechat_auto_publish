@@ -22,6 +22,11 @@ class Settings(BaseSettings):
     token_expire_early_seconds: int = 300
     http_timeout_seconds: float = 30.0
     http_trust_env: bool = False
+    http_retry_max_attempts: int = 3
+    http_retry_backoff_seconds: float = 0.5
+    api_token: str | None = None
+    sqlite_journal_mode: str = "WAL"
+    sqlite_busy_timeout_ms: int = 5000
     scheduler_enabled: bool = True
     status_poll_interval_minutes: int = 10
     auto_publish_tick_seconds: int = 60
