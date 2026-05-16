@@ -154,6 +154,127 @@ curl 'http://127.0.0.1:8000/api/articles?status=READY'
 curl -X POST http://127.0.0.1:8000/api/publish/run-once
 ```
 
+---
+
+## 数据驱动:用历史指标指导选题与写作
+
+公众号是**已认证**账号,微信开放了 datacube 接口。每天 08:30 自动拉前一天数据落到本地。
+
+**任何写选题/写文章前,建议先查一下数据**,让决策有依据。
+
+### 看账号整体趋势(read_user / share / 在看 / 点赞 / 留言 / 收藏)
+
+```bash
+# 过去 30 天每日整账号数据(来自 getbizsummary)
+curl 'http://127.0.0.1:8000/api/analytics/biz/summary?days=30'
+
+# 阅读来源分布:公众号消息/聊天会话/朋友圈/主页/推荐/搜一搜/其他/全部
+curl 'http://127.0.0.1:8000/api/analytics/biz/read-sources?days=7'
+```
+
+`read_user_source` 高的渠道(注意分**阅读来源**和**关注来源**不一样):
+- 公众号主页 ↑ → 公众号品牌力够,直接来主页的用户多
+- 推荐 ↑ → 微信算法在分发我们
+- 搜一搜 ↑ → 标题/正文关键词命中搜索流量
+- 朋友圈/聊天会话 ↑ → 老粉转发能力强
+
+### 看历史 Top 文章(按某项指标)
+
+```bash
+# 按阅读人数排,看过去 30 天前 20
+curl 'http://127.0.0.1:8000/api/analytics/articles/top?metric=read_user&days=30&limit=20'
+
+# 按分享人数排,看哪些文章最容易被转发
+curl 'http://127.0.0.1:8000/api/analytics/articles/top?metric=share_user&days=30'
+
+# 按收藏排,看哪些被反复回看
+curl 'http://127.0.0.1:8000/api/analytics/articles/top?metric=collection_user&days=30'
+
+# 按"在看/点赞/留言"看互动型文章
+curl 'http://127.0.0.1:8000/api/analytics/articles/top?metric=zaikan_user&days=30'
+curl 'http://127.0.0.1:8000/api/analytics/articles/top?metric=like_user&days=30'
+curl 'http://127.0.0.1:8000/api/analytics/articles/top?metric=comment_count&days=30'
+```
+
+可用 `metric`:`read_user / share_user / collection_user / comment_count / like_user / zaikan_user`
+
+单篇返回会附带:`read_finish_rate`(阅读完成率)、`read_delivery_rate`(送达率)、`read_avg_activetime`(平均阅读时长,分钟)。这三个比"阅读量"更能反映**内容质量**。
+
+### 看某篇文章 7 天趋势
+
+```bash
+curl 'http://127.0.0.1:8000/api/analytics/articles/trends?wechat_msgid=12345_1'
+```
+
+返回该文从发表起每天的累计数据,可以看"阅读峰值在第几天"。
+
+### 看用户增长趋势
+
+```bash
+# 过去 30 天每日净增/新增/取关
+curl 'http://127.0.0.1:8000/api/analytics/users/growth?days=30'
+
+# 累计粉丝数曲线
+curl 'http://127.0.0.1:8000/api/analytics/users/cumulate?days=30'
+```
+
+### 看粉丝来源占比(关键!知道什么渠道带来用户)
+
+```bash
+curl 'http://127.0.0.1:8000/api/analytics/users/sources?days=7'
+```
+
+返回各 user_source 的新增/取关汇总。关键来源代码:
+- 1 = 公众号搜索 — 高 = 标题 SEO 友好
+- 30 = 扫描二维码 — 高 = 线下/海报有效
+- 57 = 文章内账号名称 — 高 = 文末引导有效
+- 161 = 他人转载 — 高 = 内容口碑外溢
+- 200 = 视频号 — 高 = 视频号曝光带来转化
+- 完整映射见 `app/analytics_service.py::USER_SOURCE_LABELS`
+
+### 手动触发拉取(数据没落库时用)
+
+```bash
+# 拉昨天的(等同每日定时)
+curl -X POST http://127.0.0.1:8000/api/analytics/fetch/yesterday
+
+# 拉某段时间(微信限制单次 7 天跨度,但我们自动切片所以可以大区间)
+curl -X POST http://127.0.0.1:8000/api/analytics/fetch/biz_summary \
+  -H "Content-Type: application/json" \
+  -d '{"begin":"2026-05-01","end":"2026-05-15"}'
+
+curl -X POST http://127.0.0.1:8000/api/analytics/fetch/articles \
+  -H "Content-Type: application/json" \
+  -d '{"begin":"2026-05-01","end":"2026-05-15"}'
+
+curl -X POST http://127.0.0.1:8000/api/analytics/fetch/users \
+  -H "Content-Type: application/json" \
+  -d '{"begin":"2026-05-01","end":"2026-05-15"}'
+
+curl -X POST http://127.0.0.1:8000/api/analytics/fetch/cumulate \
+  -H "Content-Type: application/json" \
+  -d '{"begin":"2026-05-01","end":"2026-05-15"}'
+```
+
+### 决策建议(写选题/文章前应该走的"心智步骤")
+
+**接到新选题时**:
+1. 先 `top?metric=int_page_read_user&days=30` 看哪些选题表现好
+2. 检查新选题是否跟 top 文章重复(如果是同一主题已经写过且效果好,就不要再写;效果差就换角度)
+3. `users/sources?days=7` 看用户来源,如果"公众号搜索"占比高 → 标题要 SEO 友好(含关键词)
+4. 在飞书回报选题时,顺便说一下"数据角度看,这个方向 X 天前的同类文章效果是 ___"
+
+**写文章时**:
+1. `articles/top?metric=share_user` 看最容易被分享的文章长什么样,**学习其结构和标题**
+2. 如果有类似选题,`articles/trends?wechat_msgid=...` 看它的阅读峰值在第几天,决定本篇要不要在峰值日复推
+
+**周报(每周一可主动做):
+- 过去一周 top 5 阅读文章
+- 过去一周净增/取关数和来源分布
+- 跟上上周对比的趋势
+
+数据是 T+1 的,**所以"今天"看不到今天的数据**,只能看到昨天及之前。
+
 ### "状态怎么样"
 
 ```bash

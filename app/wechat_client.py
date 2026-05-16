@@ -190,6 +190,59 @@ class WechatClient:
             raise WechatAPIError(data.get("errcode"), "freepublish/submit response missing publish_id", data)
         return data
 
+    def get_biz_summary(
+        self, app_id: str, app_secret: str, begin_date: str, end_date: str
+    ) -> list[dict[str, Any]]:
+        """整账号每日发表内容概况(替代下线的 getarticletotal)"""
+        return self._datacube_post(
+            app_id, app_secret, "/datacube/getbizsummary", begin_date, end_date
+        )
+
+    def get_article_total_detail(
+        self, app_id: str, app_secret: str, single_day: str
+    ) -> list[dict[str, Any]]:
+        """单篇文章某日累计数据 — 微信限制 begin_date == end_date"""
+        return self._datacube_post(
+            app_id, app_secret, "/datacube/getarticletotaldetail", single_day, single_day
+        )
+
+    def get_user_summary(
+        self, app_id: str, app_secret: str, begin_date: str, end_date: str
+    ) -> list[dict[str, Any]]:
+        return self._datacube_post(
+            app_id, app_secret, "/datacube/getusersummary", begin_date, end_date
+        )
+
+    def get_user_cumulate(
+        self, app_id: str, app_secret: str, begin_date: str, end_date: str
+    ) -> list[dict[str, Any]]:
+        return self._datacube_post(
+            app_id, app_secret, "/datacube/getusercumulate", begin_date, end_date
+        )
+
+    def _datacube_post(
+        self,
+        app_id: str,
+        app_secret: str,
+        path: str,
+        begin_date: str,
+        end_date: str,
+    ) -> list[dict[str, Any]]:
+        token = self.get_access_token(app_id, app_secret)
+        data = self._post_json(
+            path,
+            params={"access_token": token},
+            json={"begin_date": begin_date, "end_date": end_date},
+            retryable=True,
+        )
+        self._raise_for_wechat_error(data)
+        items = data.get("list")
+        if items is None:
+            return []
+        if not isinstance(items, list):
+            raise WechatAPIError(None, f"datacube response 'list' is not an array ({path})", data)
+        return items
+
     def get_publish_status(self, app_id: str, app_secret: str, publish_id: str) -> dict[str, Any]:
         token = self.get_access_token(app_id, app_secret)
         data = self._post_json(

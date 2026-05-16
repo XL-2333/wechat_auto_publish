@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from app.config import settings
 from app.database import init_db
 from app.middleware import APITokenAuthMiddleware
-from app.routers import agent, articles, config, publish, topics
+from app.routers import agent, analytics, articles, config, publish, topics
 from app.scheduler import shutdown_scheduler, start_scheduler
 from app.utils.logger import configure_logging
 from app.wechat_client import wechat_client
@@ -32,6 +32,7 @@ app.include_router(config.router)
 app.include_router(publish.router)
 app.include_router(agent.router)
 app.include_router(topics.router)
+app.include_router(analytics.router)
 
 
 @app.get("/health")

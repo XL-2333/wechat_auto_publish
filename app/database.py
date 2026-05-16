@@ -67,12 +67,38 @@ _SQLITE_LIGHTWEIGHT_COLUMNS: dict[str, list[tuple[str, str]]] = {
     ],
 }
 
+# 表名 -> "如果这一列还存在,DROP 整张表然后让 create_all 重建"
+# 用于不向前兼容的 schema 重设(只对从未持久化过真实数据的表使用)
+_SQLITE_DROP_IF_LEGACY_COLUMN: dict[str, str] = {
+    "article_analytics": "int_page_read_user",
+}
+
 
 def init_db() -> None:
     import app.models  # noqa: F401
 
+    _drop_legacy_sqlite_tables()
     Base.metadata.create_all(bind=engine)
     _apply_sqlite_lightweight_migrations()
+
+
+def _drop_legacy_sqlite_tables() -> None:
+    if not settings.database_url.startswith("sqlite"):
+        return
+    inspector = inspect(engine)
+    existing_tables = set(inspector.get_table_names())
+    with engine.begin() as conn:
+        for table, legacy_column in _SQLITE_DROP_IF_LEGACY_COLUMN.items():
+            if table not in existing_tables:
+                continue
+            current = {col["name"] for col in inspector.get_columns(table)}
+            if legacy_column in current:
+                logger.warning(
+                    "dropping table %s (legacy column %s detected, schema rebuild required)",
+                    table,
+                    legacy_column,
+                )
+                conn.execute(text(f"DROP TABLE {table}"))
 
 
 def _apply_sqlite_lightweight_migrations() -> None:

@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from app.article_service import get_or_create_publish_config
 from app.config import settings
 from app.database import SessionLocal
+from app.analytics_service import fetch_yesterday as fetch_analytics_yesterday
 from app.publish_service import (
     has_auto_run_today,
     record_auto_run,
@@ -52,6 +53,16 @@ def start_scheduler() -> BackgroundScheduler | None:
         "interval",
         minutes=settings.status_poll_interval_minutes,
         id="sync_status_tick",
+        max_instances=1,
+        coalesce=True,
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        analytics_daily_tick,
+        "cron",
+        hour=settings.analytics_daily_hour,
+        minute=settings.analytics_daily_minute,
+        id="analytics_daily_tick",
         max_instances=1,
         coalesce=True,
         replace_existing=True,
@@ -118,6 +129,15 @@ def auto_publish_tick() -> None:
             result.failed,
             result.skipped,
         )
+
+
+def analytics_daily_tick() -> None:
+    with SessionLocal() as db:
+        try:
+            result = fetch_analytics_yesterday(db)
+            logger.info("analytics daily fetch: %s", result)
+        except Exception:
+            logger.exception("analytics daily fetch failed")
 
 
 def sync_status_tick() -> None:

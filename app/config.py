@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     status_poll_interval_minutes: int = 10
     auto_publish_tick_seconds: int = 60
     locked_timeout_minutes: int = 30
+    analytics_daily_hour: int = 8
+    analytics_daily_minute: int = 30
     default_publish_time: str = "09:00"
     default_daily_publish_limit: int = 1
     codex_cli_path: str = "codex"
