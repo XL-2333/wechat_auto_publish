@@ -178,6 +178,51 @@ class WechatClient:
             raise WechatAPIError(data.get("errcode"), "draft/add response missing media_id", data)
         return data
 
+    def list_drafts(
+        self,
+        app_id: str,
+        app_secret: str,
+        offset: int = 0,
+        count: int = 20,
+        no_content: bool = False,
+    ) -> dict[str, Any]:
+        token = self.get_access_token(app_id, app_secret)
+        return self._post_json(
+            "/cgi-bin/draft/batchget",
+            params={"access_token": token},
+            json={"offset": offset, "count": count, "no_content": 1 if no_content else 0},
+            retryable=True,
+        )
+
+    def get_draft(self, app_id: str, app_secret: str, media_id: str) -> dict[str, Any]:
+        token = self.get_access_token(app_id, app_secret)
+        return self._post_json(
+            "/cgi-bin/draft/get",
+            params={"access_token": token},
+            json={"media_id": media_id},
+            retryable=True,
+        )
+
+    def count_drafts(self, app_id: str, app_secret: str) -> dict[str, Any]:
+        token = self.get_access_token(app_id, app_secret)
+        return self._post_json(
+            "/cgi-bin/draft/count",
+            params={"access_token": token},
+            json={},
+            retryable=True,
+        )
+
+    def delete_draft(self, app_id: str, app_secret: str, media_id: str) -> dict[str, Any]:
+        """删除一条草稿(微信侧不可逆)— 调用方必须确认幂等性"""
+        token = self.get_access_token(app_id, app_secret)
+        data = self._post_json(
+            "/cgi-bin/draft/delete",
+            params={"access_token": token},
+            json={"media_id": media_id},
+        )
+        self._raise_for_wechat_error(data)
+        return data
+
     def submit_publish(self, app_id: str, app_secret: str, media_id: str) -> dict[str, Any]:
         token = self.get_access_token(app_id, app_secret)
         data = self._post_json(

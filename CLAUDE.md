@@ -156,6 +156,67 @@ curl -X POST http://127.0.0.1:8000/api/publish/run-once
 
 ---
 
+## 查微信草稿箱(对账 / 预览 / 清理)
+
+本地 `/api/articles` 和微信侧"草稿箱"是**两个真相源**。当本地 `media_id` 在微信侧失效、本地数据丢失需要反查、或者要预览实际渲染时,直接读微信侧。
+
+### 列表
+
+```bash
+# 默认前 20 条
+curl 'http://127.0.0.1:8000/api/wechat/drafts'
+
+# 只看标题+元数据,不带正文(响应小很多)
+curl 'http://127.0.0.1:8000/api/wechat/drafts?no_content=true'
+
+# 翻页
+curl 'http://127.0.0.1:8000/api/wechat/drafts?offset=20&count=20'
+```
+
+返回 `item[]`,每条:`media_id` / `update_time`(Unix)/ `content.news_item[]`(`title` / `author` / `digest` / `content` / `thumb_media_id` / `url`(临时预览链接,短时有效)/ `show_cover_pic` / `need_open_comment`)
+
+### 总数
+
+```bash
+curl 'http://127.0.0.1:8000/api/wechat/drafts/_count'
+# → {"total_count": 5}
+```
+
+### 单条详情(看正文 + 拿预览 URL)
+
+```bash
+curl 'http://127.0.0.1:8000/api/wechat/drafts/h5jZgtU9...'
+```
+
+⚠️ **返回结构差异**(微信原始接口的设计,不是 bug):
+- `GET /api/wechat/drafts`(list/batchget)→ `item[].content.news_item[0]`
+- `GET /api/wechat/drafts/{media_id}`(get)→ **根级 `news_item[0]`**(没有 `content` 包装)
+
+解析时按各自路径来。
+
+### 删除(高危,微信侧不可逆)
+
+```bash
+# 必须带 confirm=yes,防止误删
+curl -X DELETE 'http://127.0.0.1:8000/api/wechat/drafts/h5jZgtU9...?confirm=yes'
+```
+
+**红线**:
+- ❌ 不能用 delete 批量清空 — 一次一条,且每次必须知道删什么、为什么
+- ❌ 看到没认领的草稿不要直接删 — 可能是负责人在公众号后台手动建的
+- ✅ 删之前先 `GET /{media_id}` 看清楚标题,贴给负责人确认
+
+### 典型使用场景
+
+| 场景 | 步骤 |
+|---|---|
+| **审计:本地说"已上传"但发布失败** | `GET /api/wechat/drafts/{media_id}` 看微信侧是否真存在 |
+| **同步:换电脑后本地数据丢了** | `GET /api/wechat/drafts` 列全部,反向把 media_id/title 填回本地 articles |
+| **预览:发文前看渲染效果** | `GET /{media_id}` 拿 `url` 字段,贴给负责人在浏览器打开 |
+| **清理:遗留测试稿** | 先 `GET /api/wechat/drafts/_count` 看总数,逐条 `GET` 确认是不要的,再 `DELETE` |
+
+---
+
 ## 数据驱动:用历史指标指导选题与写作
 
 公众号是**已认证**账号,微信开放了 datacube 接口。每天 08:30 自动拉前一天数据落到本地。
